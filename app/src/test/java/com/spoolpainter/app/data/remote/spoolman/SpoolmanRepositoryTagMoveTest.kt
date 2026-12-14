@@ -94,6 +94,37 @@ class SpoolmanRepositoryTagMoveTest {
     }
 
     @Test
+    fun `append move-on-409 completes when the holder unlink answers with an empty body`() = runTest {
+        // Real Spoolman 0.27.0 answers the holder unlink (DELETE) with an
+        // EMPTY body (device-reproduced: "empty body for unlinkTag"). The
+        // 409-move must still complete: unlink (empty body) + legacy
+        // mirror removal from the holder + re-link on the target.
+        val h = SpoolmanRepositoryHarness(tempFolder)
+        h.fakeApi.spoolExtraFields += "card_uids"
+        seedSpool(h.fakeApi, 1, cardUids = listOf(uid))
+        seedSpool(h.fakeApi, 2)
+        h.fakeApi.spoolTags["AABBCCDD"] = 1
+        h.enableNativeServer()
+
+        val outcome = h.repository.appendCardUidToSpool(2, uid)
+
+        assertTrue("got $outcome", outcome is SpoolmanOutcome.Success)
+        // The tag moved to the target despite the empty-body unlink.
+        assertEquals(2, h.fakeApi.spoolTags["AABBCCDD"])
+        // The holder was freed in both stores (legacy mirror removed).
+        val holder = h.fakeApi.spoolList.first { it.id == 1 }
+        assertEquals("\"\"", holder.extra?.get("card_uids"))
+        // Overall result: the freshly-fetched target spool.
+        assertEquals(2, (outcome as SpoolmanOutcome.Success).data.id)
+        // The move sequence actually ran: unlink from holder, then link.
+        val unlinkIdx = h.fakeApi.callLog.indexOfFirst { it.startsWith("unlinkTag(1") }
+        val relinkIdx = h.fakeApi.callLog.indexOfLast { it.startsWith("linkTag(2") }
+        assertTrue(unlinkIdx in h.fakeApi.callLog.indices)
+        assertTrue(relinkIdx in h.fakeApi.callLog.indices)
+        assertTrue(unlinkIdx < relinkIdx)
+    }
+
+    @Test
     fun `append move-on-409 in NATIVE_ONLY moves tag without legacy writes`() = runTest {
         val h = SpoolmanRepositoryHarness(tempFolder)
         seedSpool(h.fakeApi, 1, cardUids = listOf(uid))

@@ -67,7 +67,10 @@ class FakeSpoolmanApiTagTest {
     @Test
     fun `unlinkTag removes the tag then 404s on repeat`() = runTest {
         api.linkTag(1, linkBody("AABBCCDD"))
-        assertTrue(api.unlinkTag(1, "AABBCCDD").isSuccessful)
+        val response = api.unlinkTag(1, "AABBCCDD")
+        assertTrue(response.isSuccessful)
+        // Real 0.27.0 fidelity: 2xx success with an EMPTY body.
+        assertNull(response.body())
         assertTrue(!api.spoolTags.containsKey("AABBCCDD"))
         assertEquals(404, api.unlinkTag(1, "AABBCCDD").code())
     }

@@ -84,6 +84,25 @@ class SpoolmanRepositoryRemoveTagModeTest {
     }
 
     @Test
+    fun `remove succeeds when the native unlink answers with an empty body`() = runTest {
+        // Real Spoolman 0.27.0 answers the tag DELETE with 200/204 and an
+        // EMPTY body (device-reproduced: "empty body for unlinkTag"). The
+        // fake models that, and the removal must resolve to Success
+        // instead of being misclassified as a ParseError.
+        val h = SpoolmanRepositoryHarness(tempFolder)
+        seedSpool(h.fakeApi, 1)
+        h.fakeApi.spoolTags["AABBCCDD"] = 1
+        h.settingsRepository.setTagStorageMode(TagStorageMode.NATIVE_ONLY)
+        h.enableNativeServer()
+
+        val outcome = h.repository.removeCardUidFromSpool(1, uid)
+
+        assertTrue("got $outcome", outcome is SpoolmanOutcome.Success)
+        assertNull(h.fakeApi.spoolTags["AABBCCDD"])
+        assertTrue(h.fakeApi.callLog.any { it.startsWith("unlinkTag(1,uid=AABBCCDD)") })
+    }
+
+    @Test
     fun `remove in LEGACY_ONLY ignores native store on 0_27 server`() = runTest {
         val h = SpoolmanRepositoryHarness(tempFolder)
         h.fakeApi.spoolExtraFields += "card_uids"

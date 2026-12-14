@@ -281,7 +281,9 @@ class FakeSpoolmanApi : SpoolmanApi {
         val holder = spoolTags[key]
         return if (holder == spoolId) {
             spoolTags.remove(key)
-            Response.success(Unit)
+            // Real Spoolman 0.27.0 answers this DELETE with 200/204 and an
+            // EMPTY body — success must not carry a parsed body.
+            Response.success<Unit>(null)
         } else {
             // Real Spoolman 0.27.0 wording for a not-held tag.
             Response.error(404, "Spool $spoolId has no tag with UID $uid.".toResponseBody(null))

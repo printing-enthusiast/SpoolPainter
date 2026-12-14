@@ -569,7 +569,7 @@ open class SpoolmanRepository @Inject constructor(
             // Defensive: the server already counts the UID as ours.
             targetSpoolId -> SpoolmanOutcome.Success(Unit)
             else -> {
-                val unlink = performHttp("unlinkTag") { api.unlinkTag(holder, uid.hex) }
+                val unlink = performHttpNoBody("unlinkTag") { api.unlinkTag(holder, uid.hex) }
                 if (unlink !is SpoolmanOutcome.Success) return unlink.map { }
                 if (mirrorLegacyRemoval) {
                     val mirror = removeCardUidLegacy(api, holder, uid)
@@ -598,7 +598,7 @@ open class SpoolmanRepository @Inject constructor(
         spoolId: Int,
         uid: CardUid,
     ): SpoolmanOutcome<Unit> {
-        val unlink = performHttp("unlinkTag") { api.unlinkTag(spoolId, uid.hex) }
+        val unlink = performHttpNoBody("unlinkTag") { api.unlinkTag(spoolId, uid.hex) }
         return when {
             unlink is SpoolmanOutcome.Success -> SpoolmanOutcome.Success(Unit)
             unlink is SpoolmanOutcome.HttpError && unlink.code == 404 &&
@@ -1081,6 +1081,48 @@ open class SpoolmanRepository @Inject constructor(
         label: String,
         crossinline block: suspend () -> Response<T>,
     ): SpoolmanOutcome<T> = performHttpResponse<T>(label, block).map { it.body()!! }
+
+    /**
+     * [performHttp]'s body-less sibling for endpoints that legitimately
+     * answer 2xx with an EMPTY body — e.g. the native tag unlink, where
+     * real Spoolman 0.27.0 answers `DELETE /api/v1/spool/{id}/tag/{uid}`
+     * with 200/204 and no payload. The body is never parsed: any
+     * successful response (null body included) maps to
+     * [SpoolmanOutcome.Success] with [Unit]. Error, exception, and
+     * connectivity semantics are identical to [performHttpResponse];
+     * [label] is accepted only for call-site parity with [performHttp].
+     */
+    private suspend inline fun performHttpNoBody(
+        label: String,
+        crossinline block: suspend () -> Response<Unit>,
+    ): SpoolmanOutcome<Unit> = withContext(ioDispatcher) {
+        try {
+            val response = block()
+            if (!response.isSuccessful) {
+                val message = runCatching { response.errorBody()?.string()?.take(200) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: response.message().ifBlank { "HTTP ${response.code()}" }
+                httpError(response.code(), message)
+            } else {
+                _connectivity.value = ConnectivityState.Reachable
+                SpoolmanOutcome.Success(Unit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JsonSyntaxException) {
+            SpoolmanOutcome.ParseError(e)
+        } catch (e: JsonParseException) {
+            SpoolmanOutcome.ParseError(e)
+        } catch (e: IOException) {
+            _connectivity.value = ConnectivityState.Unreachable(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: e::class.simpleName
+                    ?: "Network error",
+            )
+            SpoolmanOutcome.NetworkError(e)
+        }
+    }
 
     /**
      * [performHttp]'s header-aware sibling: returns the raw retrofit
